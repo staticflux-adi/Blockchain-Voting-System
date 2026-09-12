@@ -1,0 +1,137 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  VOTER
+}
+
+enum ElectionStatus {
+  DRAFT
+  ACTIVE
+  ENDED
+  CANCELLED
+}
+
+enum RegistrationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum TxType {
+  REGISTER
+  VOTE
+  CREATE_ELECTION
+  END_ELECTION
+}
+
+enum TxStatus {
+  PENDING
+  CONFIRMED
+  FAILED
+}
+
+model User {
+  id            String   @id @default(uuid())
+  walletAddress String   @unique @map("wallet_address")
+  email         String?
+  role          Role     @default(VOTER)
+  kycStatus     String?  @map("kyc_status")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  electionsCreated Election[]            @relation("ElectionCreator")
+  registrations    VoterRegistration[]
+  transactions     Transaction[]
+  auditLogs        AuditLog[]
+
+  @@map("users")
+}
+
+model Election {
+  id                String         @id @default(uuid())
+  createdBy         String         @map("created_by")
+  creator           User           @relation("ElectionCreator", fields: [createdBy], references: [id])
+  title             String
+  description       String
+  contractAddress   String         @unique @map("contract_address")
+  ipfsManifestHash  String?        @map("ipfs_manifest_hash")
+  startTime         DateTime       @map("start_time")
+  endTime           DateTime       @map("end_time")
+  status            ElectionStatus @default(DRAFT)
+  createdAt         DateTime       @default(now()) @map("created_at")
+
+  candidates    Candidate[]
+  registrations VoterRegistration[]
+  transactions  Transaction[]
+  auditLogs     AuditLog[]
+
+  @@index([status])
+  @@map("elections")
+}
+
+model Candidate {
+  id            String   @id @default(uuid())
+  electionId    String   @map("election_id")
+  election      Election @relation(fields: [electionId], references: [id], onDelete: Cascade)
+  onChainId     Int      @map("on_chain_id")
+  name          String
+  party         String?
+  bio           String?
+  ipfsPhotoHash String?  @map("ipfs_photo_hash")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@unique([electionId, onChainId])
+  @@map("candidates")
+}
+
+model VoterRegistration {
+  id             String              @id @default(uuid())
+  electionId     String              @map("election_id")
+  election       Election            @relation(fields: [electionId], references: [id], onDelete: Cascade)
+  userId         String              @map("user_id")
+  user           User                @relation(fields: [userId], references: [id])
+  walletAddress  String              @map("wallet_address")
+  status         RegistrationStatus  @default(PENDING)
+  registeredAt   DateTime            @default(now()) @map("registered_at")
+
+  @@unique([electionId, walletAddress])
+  @@map("voter_registrations")
+}
+
+/// Records that a transaction of a given TYPE occurred — never the vote choice.
+model Transaction {
+  id          String    @id @default(uuid())
+  electionId  String    @map("election_id")
+  election    Election  @relation(fields: [electionId], references: [id], onDelete: Cascade)
+  userId      String    @map("user_id")
+  user        User      @relation(fields: [userId], references: [id])
+  txHash      String    @unique @map("tx_hash")
+  txType      TxType    @map("tx_type")
+  status      TxStatus  @default(PENDING)
+  blockNumber Int?      @map("block_number")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  @@index([electionId, txType])
+  @@map("transactions")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  electionId String?  @map("election_id")
+  election   Election? @relation(fields: [electionId], references: [id], onDelete: SetNull)
+  actorId    String?  @map("actor_id")
+  actor      User?    @relation(fields: [actorId], references: [id])
+  action     String
+  metadata   Json?
+  ipAddress  String?  @map("ip_address")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@map("audit_logs")
+}
