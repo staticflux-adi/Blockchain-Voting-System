@@ -1,6 +1,6 @@
 const prisma = require("../config/db");
 const logger = require("../utils/logger");
-const { provider, getFactoryContract, getElectionContract } = require("../services/blockchain.service");
+const { getFactoryContract, getElectionContract } = require("../services/blockchain.service");
 
 /**
  * Listens for on-chain events across all deployed elections and mirrors
@@ -49,7 +49,7 @@ function attachElectionListeners(address) {
     }
   });
 
-  contract.on("ElectionEnded", async (endTime, winnerId, winnerVotes) => {
+  contract.on("ElectionEnded", async (endTime, winnerId) => {
     try {
       await prisma.election.updateMany({
         where: { contractAddress: address.toLowerCase() },
