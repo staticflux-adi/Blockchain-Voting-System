@@ -1,0 +1,62 @@
+Fix: Election could not call its own child contracts, so createElection always reverted.
+
+Problem (original code)
+  - Election.sol constructor created CandidateManager/VoterRegistry owned by the admin
+    wallet, but Election calls their onlyOwner functions (registerVoter,
+    batchRegisterVoters, setElectionContract) with msg.sender == Election -> revert.
+  - ElectionFactory.createElection called election.initializeChildPermissions(), which
+    was onlyOwner on a contract the factory does not own -> revert.
+
+Fix
+  - Children are owned by the Election itself and wired in the constructor.
+  - initializeChildPermissions() stays (same signature, so the ABI and ElectionFactory.sol
+    are unchanged) but is now a no-op.
+  - No public function signature changes; no storage layout changes for callers.
+
+Apply (from the contracts/ folder):
+  patch -p1 < patches/0001-fix-child-contract-ownership.patch
+  npx hardhat compile && npx hardhat test
+Revert:
+  patch -R -p1 < patches/0001-fix-child-contract-ownership.patch
+
+NOTE: already-deployed contracts are immutable. After applying, redeploy the factory and
+update FACTORY_CONTRACT_ADDRESS in backend/.env and frontend/.env.local.
+
+--- a/contracts/Election.sol
++++ b/contracts/Election.sol
+@@ -64,10 +64,14 @@
+         endTime = _endTime;
+         state = ElectionState.CREATED;
+ 
+-        // Deploy child contracts, owned by this Election's admin, then wire
+-        // them so only this Election contract can call their privileged fns.
+-        candidateManager = new CandidateManager(admin);
+-        voterRegistry = new VoterRegistry(admin);
++        // Deploy child contracts owned by THIS contract (not the admin EOA).
++        // Election calls their onlyOwner functions (registerVoter, setElectionContract),
++        // so it must be their owner. Wire them immediately so that only this
++        // Election can call their privileged onlyElectionContract functions.
++        candidateManager = new CandidateManager(address(this));
++        voterRegistry = new VoterRegistry(address(this));
++        candidateManager.setElectionContract(address(this));
++        voterRegistry.setElectionContract(address(this));
+     }
+ 
+     // ---------------------------------------------------------------------
+@@ -96,12 +100,10 @@
+         voterRegistry.batchRegisterVoters(voters);
+     }
+ 
+-    /// @notice Wire child-contract permissions. Must be called once by admin
+-    ///         right after deployment (Factory does this atomically).
+-    function initializeChildPermissions() external onlyOwner {
+-        candidateManager.setElectionContract(address(this));
+-        voterRegistry.setElectionContract(address(this));
+-    }
++    /// @dev Kept for ABI compatibility with ElectionFactory, which calls this
++    ///      right after deployment. Child permissions are now wired in the
++    ///      constructor, so there is nothing left to do (and no access needed).
++    function initializeChildPermissions() external {}
+ 
+     function startElection() external onlyOwner inState(ElectionState.CREATED) {
+         state = ElectionState.ACTIVE;
